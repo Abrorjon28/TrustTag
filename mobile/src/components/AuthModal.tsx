@@ -635,6 +635,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ visible, onClose }) => {
 
         <TouchableOpacity
           style={styles.waitingCheckNowBtn}
+          disabled={isLoading}
           onPress={async () => {
             setIsLoading(true);
             try {
@@ -653,8 +654,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({ visible, onClose }) => {
             }
           }}
         >
-          <Ionicons name="checkmark-circle" size={18} color="#15803D" />
-          <Text style={styles.waitingCheckNowBtnText}>Telegramda tasdiqladim (Tekshirish)</Text>
+          {isLoading ? (
+            <ActivityIndicator size="small" color="#15803D" />
+          ) : (
+            <>
+              <Ionicons name="checkmark-circle" size={18} color="#15803D" />
+              <Text style={styles.waitingCheckNowBtnText}>Telegramda tasdiqladim (Tekshirish)</Text>
+            </>
+          )}
         </TouchableOpacity>
 
         <TouchableOpacity
@@ -859,7 +866,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ visible, onClose }) => {
 
                       <TouchableOpacity
                         style={styles.demoBtn}
-                        onPress={() => handleSendOtp('+998971112233')}
+                        onPress={() => handleSendOtp('+998990000001')}
                       >
                         <Ionicons name="shield-outline" size={15} color="#DC2626" />
                         <Text style={styles.demoBtnText}>Admin (Nazoratchi)</Text>
@@ -873,7 +880,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({ visible, onClose }) => {
                     <Text style={styles.otpTargetText}>
                       Kod yuborildi: <Text style={{ fontWeight: '700', color: '#111827' }}>{phoneNumber}</Text>
                     </Text>
-                    <TouchableOpacity onPress={() => setStep('PHONE')}>
+                    <TouchableOpacity
+                      onPress={() => {
+                        setStep('PHONE');
+                        setOtpCode('');
+                        setDevCode(null);
+                      }}
+                    >
                       <Text style={styles.editPhoneText}>{t.changePhone}</Text>
                     </TouchableOpacity>
                   </View>
@@ -1743,6 +1756,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingBottom: Platform.OS === 'ios' ? 34 : 20,
     maxHeight: '92%',
+    width: '100%',
+    maxWidth: 440,
+    alignSelf: 'center',
   },
   header: {
     flexDirection: 'row',

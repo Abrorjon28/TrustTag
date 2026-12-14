@@ -7,6 +7,7 @@ import { useShopData } from './ShopDataContext';
 import { useInbox } from './InboxContext';
 import { listenForTradeTaps } from '../utils/pushNotifications';
 import { useTranslation } from '../locales/i18n';
+import { useToast } from '../components/ui';
 
 import { LocationPickerModal } from '../components/LocationPickerModal';
 import { AddProductModal } from '../components/AddProductModal';
@@ -44,6 +45,7 @@ const AppModalsContext = createContext<AppModalsContextValue | undefined>(undefi
 export function AppModalsProvider({ children }: { children: React.ReactNode }) {
   const { currentUser } = useAuth();
   const { t } = useTranslation();
+  const toast = useToast();
   const { fetchUserTrades, fetchMyProducts, notifyProductsChanged } = useShopData();
   const { refreshInbox } = useInbox();
 
@@ -84,11 +86,11 @@ export function AppModalsProvider({ children }: { children: React.ReactNode }) {
         const trade = await api.startTrade({ productId: product.id, buyerId: userId, agreedPrice });
         return trade.id as string;
       } catch (err: any) {
-        alert(`${t.tradeStartFailed}: ${err.message}`);
+        toast.show(`${t.tradeStartFailed}: ${err.message}`, { tone: 'danger' });
         return null;
       }
     },
-    [userId, t],
+    [userId, t, toast],
   );
 
   // Tapping a push notification opens that trade's chat (signed-in users only).
@@ -168,6 +170,10 @@ export function AppModalsProvider({ children }: { children: React.ReactNode }) {
         }}
         onSelectNotification={(linkId) => {
           if (linkId) openTrade(linkId);
+        }}
+        onRequireAuth={() => {
+          setNotificationsVisible(false);
+          openAuth();
         }}
       />
 

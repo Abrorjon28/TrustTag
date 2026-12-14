@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useTheme } from '../../design';
 import { Button, Chip, Input, Sheet, Text } from '../ui';
@@ -22,13 +22,15 @@ export function TopupSheet({ visible, onClose, onContinue }: Props) {
   const { t } = useTranslation();
   const [amount, setAmount] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [prevVisible, setPrevVisible] = useState(visible);
 
-  useEffect(() => {
+  if (visible !== prevVisible) {
+    setPrevVisible(visible);
     if (visible) {
       setAmount('');
       setError(null);
     }
-  }, [visible]);
+  }
 
   const value = Number(amount);
 

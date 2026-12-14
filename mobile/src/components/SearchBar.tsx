@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { StyleSheet, TextInput, View } from 'react-native';
 import { Icon, useTheme } from '../design';
 import { IconButton } from './ui';
@@ -15,10 +15,12 @@ export const SearchBar: React.FC<SearchBarProps> = ({ value = '', onSearch, onCl
   const { colors, type, space, radii } = useTheme();
   const { t } = useTranslation();
   const [query, setQuery] = useState(value);
+  const [prevValue, setPrevValue] = useState(value);
 
-  useEffect(() => {
+  if (value !== prevValue) {
+    setPrevValue(value);
     setQuery(value);
-  }, [value]);
+  }
 
   const handleClear = () => {
     setQuery('');

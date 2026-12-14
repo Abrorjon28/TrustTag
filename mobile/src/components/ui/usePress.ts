@@ -14,12 +14,12 @@ export function usePress({ haptic = true, disabled = false }: { haptic?: boolean
 
   const onPressIn = useCallback(() => {
     if (disabled) return;
-    if (!reduced) scale.value = withTiming(motion.pressScale, { duration: motion.duration.fast, easing: motion.easing });
+    if (!reduced) scale.set(withTiming(motion.pressScale, { duration: motion.duration.fast, easing: motion.easing }));
     if (haptic && Platform.OS !== 'web') Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
   }, [disabled, haptic, reduced, scale]);
 
   const onPressOut = useCallback(() => {
-    if (!reduced) scale.value = withTiming(1, { duration: motion.duration.fast, easing: motion.easing });
+    if (!reduced) scale.set(withTiming(1, { duration: motion.duration.fast, easing: motion.easing }));
   }, [reduced, scale]);
 
   const animatedStyle = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));

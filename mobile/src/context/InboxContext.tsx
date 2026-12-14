@@ -37,6 +37,10 @@ interface InboxContextValue {
   heldTotal: number;
   /** Clears a trade's unread messages, locally and on the server. */
   markTradeSeen: (tradeId: string) => void;
+  /** Marks a single notification read and updates badges immediately. */
+  markOneRead: (notificationId: string) => Promise<void>;
+  /** Marks all notifications read and clears badges immediately. */
+  markAllRead: () => Promise<void>;
   /** Re-reads notifications from the server (e.g. after the list was read). */
   refreshInbox: () => void;
 }
@@ -50,6 +54,8 @@ const EMPTY: InboxContextValue = {
   awaitingMe: [],
   heldTotal: 0,
   markTradeSeen: () => {},
+  markOneRead: async () => {},
+  markAllRead: async () => {},
   refreshInbox: () => {},
 };
 
@@ -67,8 +73,11 @@ export function InboxProvider({ children }: { children: React.ReactNode }) {
   const { userTrades, fetchUserTrades } = useShopData();
   const userId = currentUser?.id ?? null;
 
-  const [unreadNotifications, setUnreadNotifications] = useState(0);
-  const [unreadByTrade, setUnreadByTrade] = useState<Record<string, number>>({});
+  const [unreadState, setUnreadState] = useState<{ ownerId: string; count: number }>({ ownerId: '', count: 0 });
+  const [byTradeState, setByTradeState] = useState<{ ownerId: string; map: Record<string, number> }>({
+    ownerId: '',
+    map: {},
+  });
   const notifsRef = useRef<InboxNotification[] | null>(null);
   const loadRef = useRef<Promise<InboxNotification[]> | null>(null);
 
@@ -85,8 +94,8 @@ export function InboxProvider({ children }: { children: React.ReactNode }) {
             byTrade[n.linkId] = (byTrade[n.linkId] ?? 0) + 1;
           }
         }
-        setUnreadNotifications(data.unreadCount ?? 0);
-        setUnreadByTrade(byTrade);
+        setUnreadState({ ownerId: userId, count: data.unreadCount ?? 0 });
+        setByTradeState({ ownerId: userId, map: byTrade });
         return list;
       } catch {
         return notifsRef.current ?? [];
@@ -98,15 +107,32 @@ export function InboxProvider({ children }: { children: React.ReactNode }) {
     return job;
   }, [userId]);
 
-  // Sign-in: seed counts and trades. Sign-out: drop everything.
+  // Sign-in: seed counts and trades. Sign-out: state scoped to ownerId clears automatically.
   useEffect(() => {
     notifsRef.current = null;
-    setUnreadNotifications(0);
-    setUnreadByTrade({});
     if (!userId) return;
-    void loadNotifications();
+    let active = true;
+    api
+      .getNotifications(userId)
+      .then((data) => {
+        if (!active) return;
+        const list: InboxNotification[] = data.notifications ?? [];
+        notifsRef.current = list;
+        const byTrade: Record<string, number> = {};
+        for (const n of list) {
+          if (!n.isRead && n.type === 'NEW_MESSAGE' && n.linkId) {
+            byTrade[n.linkId] = (byTrade[n.linkId] ?? 0) + 1;
+          }
+        }
+        setUnreadState({ ownerId: userId, count: data.unreadCount ?? 0 });
+        setByTradeState({ ownerId: userId, map: byTrade });
+      })
+      .catch(() => {});
     void fetchUserTrades();
-  }, [userId, loadNotifications, fetchUserTrades]);
+    return () => {
+      active = false;
+    };
+  }, [userId, fetchUserTrades]);
 
   // Bursts of socket events (a chat flurry) collapse into one re-read.
   const syncTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -132,10 +158,16 @@ export function InboxProvider({ children }: { children: React.ReactNode }) {
     socket.on('connect', () => socket.emit('join_user'));
     socket.on('notification', (payload: { tradeId?: string; tradeSessionId?: string } = {}) => {
       // Optimistic bump so the badge pops now; the re-read below corrects it.
-      setUnreadNotifications((n) => n + 1);
+      setUnreadState((prev) => ({
+        ownerId: userId,
+        count: (prev.ownerId === userId ? prev.count : 0) + 1,
+      }));
       const chatTradeId = payload.tradeSessionId;
       if (chatTradeId) {
-        setUnreadByTrade((m) => ({ ...m, [chatTradeId]: (m[chatTradeId] ?? 0) + 1 }));
+        setByTradeState((prev) => {
+          const base = prev.ownerId === userId ? prev.map : {};
+          return { ownerId: userId, map: { ...base, [chatTradeId]: (base[chatTradeId] ?? 0) + 1 } };
+        });
       }
       scheduleSync(Boolean(payload.tradeId || payload.tradeSessionId));
     });
@@ -148,11 +180,11 @@ export function InboxProvider({ children }: { children: React.ReactNode }) {
   const markTradeSeen = useCallback(
     (tradeId: string) => {
       if (!userId || !tradeId) return;
-      setUnreadByTrade((m) => {
-        if (!m[tradeId]) return m;
-        const next = { ...m };
+      setByTradeState((prev) => {
+        if (prev.ownerId !== userId || !prev.map[tradeId]) return prev;
+        const next = { ...prev.map };
         delete next[tradeId];
-        return next;
+        return { ownerId: userId, map: next };
       });
       void (async () => {
         const list = notifsRef.current ?? (await (loadRef.current ?? loadNotifications()));
@@ -161,12 +193,15 @@ export function InboxProvider({ children }: { children: React.ReactNode }) {
           .map((n) => n.id);
         if (ids.length === 0) return;
         for (const n of list) if (ids.includes(n.id)) n.isRead = true;
-        setUnreadNotifications((c) => Math.max(0, c - ids.length));
-        setUnreadByTrade((m) => {
-          if (!m[tradeId]) return m;
-          const next = { ...m };
+        setUnreadState((prev) => ({
+          ownerId: userId,
+          count: Math.max(0, (prev.ownerId === userId ? prev.count : 0) - ids.length),
+        }));
+        setByTradeState((prev) => {
+          if (prev.ownerId !== userId || !prev.map[tradeId]) return prev;
+          const next = { ...prev.map };
           delete next[tradeId];
-          return next;
+          return { ownerId: userId, map: next };
         });
         await Promise.all(ids.map((id) => api.markNotificationsRead(userId, id).catch(() => {})));
       })();
@@ -174,9 +209,53 @@ export function InboxProvider({ children }: { children: React.ReactNode }) {
     [userId, loadNotifications],
   );
 
+  const markOneRead = useCallback(
+    async (notificationId: string) => {
+      if (!userId || !notificationId) return;
+      const cached = notifsRef.current?.find((n) => n.id === notificationId);
+      const wasUnread = cached ? !cached.isRead : true;
+      if (cached) cached.isRead = true;
+      if (wasUnread) {
+        setUnreadState((prev) => ({
+          ownerId: userId,
+          count: Math.max(0, (prev.ownerId === userId ? prev.count : 0) - 1),
+        }));
+        if (cached?.type === 'NEW_MESSAGE' && cached.linkId) {
+          const tid = cached.linkId;
+          setByTradeState((prev) => {
+            if (prev.ownerId !== userId || !prev.map[tid]) return prev;
+            const left = prev.map[tid] - 1;
+            const next = { ...prev.map };
+            if (left <= 0) delete next[tid];
+            else next[tid] = left;
+            return { ownerId: userId, map: next };
+          });
+        }
+      }
+      await api.markNotificationsRead(userId, notificationId);
+    },
+    [userId],
+  );
+
+  const markAllRead = useCallback(async () => {
+    if (!userId) return;
+    if (notifsRef.current) {
+      for (const n of notifsRef.current) n.isRead = true;
+    }
+    setUnreadState({ ownerId: userId, count: 0 });
+    setByTradeState({ ownerId: userId, map: {} });
+    await api.markNotificationsRead(userId);
+  }, [userId]);
+
   const refreshInbox = useCallback(() => {
     void loadNotifications();
   }, [loadNotifications]);
+
+  const unreadNotifications = userId && unreadState.ownerId === userId ? unreadState.count : 0;
+  const unreadByTrade = useMemo(
+    () => (userId && byTradeState.ownerId === userId ? byTradeState.map : {}),
+    [userId, byTradeState],
+  );
 
   const awaitingMe = useMemo(() => {
     if (!userId) return [];
@@ -211,9 +290,21 @@ export function InboxProvider({ children }: { children: React.ReactNode }) {
       awaitingMe,
       heldTotal,
       markTradeSeen,
+      markOneRead,
+      markAllRead,
       refreshInbox,
     }),
-    [unreadNotifications, unreadByTrade, unreadMessagesTotal, awaitingMe, heldTotal, markTradeSeen, refreshInbox],
+    [
+      unreadNotifications,
+      unreadByTrade,
+      unreadMessagesTotal,
+      awaitingMe,
+      heldTotal,
+      markTradeSeen,
+      markOneRead,
+      markAllRead,
+      refreshInbox,
+    ],
   );
 
   return <InboxContext.Provider value={value}>{children}</InboxContext.Provider>;

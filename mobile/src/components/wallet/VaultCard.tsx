@@ -31,23 +31,19 @@ export function VaultCard({ wallet, heldTotal, paid, incoming, canTopup, onTopup
   const [open, setOpen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const hasHeld = paid.length + incoming.length > 0;
+  const expanded = hasHeld && open;
 
   // Countdowns only matter while the layer is open; tick once a minute.
   useEffect(() => {
-    if (!open) return;
-    setNow(Date.now());
+    if (!expanded) return;
     const id = setInterval(() => setNow(Date.now()), 60_000);
     return () => clearInterval(id);
-  }, [open]);
-
-  useEffect(() => {
-    if (!hasHeld) setOpen(false);
-  }, [hasHeld]);
+  }, [expanded]);
 
   const rotation = useSharedValue(0);
   useEffect(() => {
-    rotation.value = reduceMotion ? (open ? 180 : 0) : withTiming(open ? 180 : 0, { duration: motion.duration.base });
-  }, [open, reduceMotion, rotation]);
+    rotation.set(reduceMotion ? (expanded ? 180 : 0) : withTiming(expanded ? 180 : 0, { duration: motion.duration.base }));
+  }, [expanded, reduceMotion, rotation]);
   const chevronStyle = useAnimatedStyle(() => ({ transform: [{ rotate: `${rotation.value}deg` }] }));
 
   const LIP = space.xxl;
@@ -107,10 +103,17 @@ export function VaultCard({ wallet, heldTotal, paid, incoming, canTopup, onTopup
         ]}
       >
         <Pressable
-          onPress={hasHeld ? () => setOpen((v) => !v) : undefined}
+          onPress={
+            hasHeld
+              ? () => {
+                  setNow(Date.now());
+                  setOpen((v) => !v);
+                }
+              : undefined
+          }
           disabled={!hasHeld}
           accessibilityRole={hasHeld ? 'button' : undefined}
-          accessibilityState={hasHeld ? { expanded: open } : undefined}
+          accessibilityState={hasHeld ? { expanded } : undefined}
           accessibilityLabel={hasHeld ? t.wlShowHeld : undefined}
           style={[styles.inline, { gap: space.sm, paddingHorizontal: space.xl, paddingVertical: space.md, minHeight: 56 }]}
         >
@@ -133,7 +136,7 @@ export function VaultCard({ wallet, heldTotal, paid, incoming, canTopup, onTopup
           ) : null}
         </Pressable>
 
-        {open ? (
+        {expanded ? (
           <Animated.View
             entering={reduceMotion ? undefined : FadeIn.duration(motion.duration.base)}
             style={{ paddingHorizontal: space.xl, paddingBottom: space.lg, gap: space.lg }}

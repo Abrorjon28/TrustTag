@@ -46,9 +46,13 @@ function formatDate(iso: string): string {
   return `${dd}.${mm}.${d.getFullYear()}`;
 }
 
-export const SellerProfileModal: React.FC<SellerProfileModalProps> = ({
+export const SellerProfileModal: React.FC<SellerProfileModalProps> = (props) => {
+  if (!props.visible || !props.sellerId) return null;
+  return <SellerProfileContent key={props.sellerId} {...props} sellerId={props.sellerId} />;
+};
+
+const SellerProfileContent: React.FC<Omit<SellerProfileModalProps, 'sellerId'> & { sellerId: string }> = ({
   sellerId,
-  visible,
   onClose,
   onSelectProduct,
 }) => {
@@ -58,21 +62,23 @@ export const SellerProfileModal: React.FC<SellerProfileModalProps> = ({
   const { colors, space } = useTheme();
   const insets = useSafeAreaInsets();
   const [profile, setProfile] = useState<SellerProfile | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
-    if (visible && sellerId) {
-      setIsLoading(true);
-      setProfile(null);
-      api
-        .getUserProfile(sellerId)
-        .then(setProfile)
-        .catch(console.error)
-        .finally(() => setIsLoading(false));
-    }
-  }, [visible, sellerId]);
-
-  if (!visible || !sellerId) return null;
+    let active = true;
+    api
+      .getUserProfile(sellerId)
+      .then((res) => {
+        if (active) setProfile(res);
+      })
+      .catch(console.error)
+      .finally(() => {
+        if (active) setIsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [sellerId]);
 
   const listings = profile?.productsListed ?? [];
   const reviews = profile?.reviewsReceived ?? [];

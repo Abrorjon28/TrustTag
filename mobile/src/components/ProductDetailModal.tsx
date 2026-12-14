@@ -1,6 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
-  Alert,
   Linking,
   Modal,
   NativeScrollEvent,
@@ -19,7 +18,7 @@ import { useShopData } from '../context/ShopDataContext';
 import { useTranslation } from '../locales/i18n';
 import { Icon, IconName, motion, useTheme } from '../design';
 import { formatUzs } from '../utils/formatters';
-import { Avatar, Button, IconButton, Input, Money, Sheet, Text, usePress } from './ui';
+import { Avatar, Button, IconButton, Input, Money, Sheet, Text, usePress, useToast } from './ui';
 import { WebModalFrame } from './WebModalFrame';
 
 interface ProductDetailModalProps {
@@ -87,9 +86,13 @@ function FactLine({ icon, text }: { icon: IconName; text: string }) {
   );
 }
 
-export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
+export const ProductDetailModal: React.FC<ProductDetailModalProps> = (props) => {
+  if (!props.visible || !props.product) return null;
+  return <ProductDetailContent key={props.product.id} {...props} product={props.product} />;
+};
+
+const ProductDetailContent: React.FC<Omit<ProductDetailModalProps, 'product'> & { product: Product }> = ({
   product,
-  visible,
   onClose,
   onStartTrade,
   onOpenSellerProfile,
@@ -100,6 +103,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   const { t } = useTranslation();
   const { colors, fonts, space, radii } = useTheme();
   const insets = useSafeAreaInsets();
+  const toast = useToast();
   const sellerPress = usePress();
   const heartPress = usePress();
 
@@ -107,13 +111,6 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   const [galleryWidth, setGalleryWidth] = useState(0);
   const [priceSheetOpen, setPriceSheetOpen] = useState(false);
   const [priceInput, setPriceInput] = useState('');
-
-  useEffect(() => {
-    setPhotoIndex(0);
-    setPriceSheetOpen(false);
-  }, [visible, product?.id]);
-
-  if (!visible || !product) return null;
 
   const images = (product.images ?? []).filter(Boolean);
   const isOwn = !!currentUser && currentUser.id === product.sellerId;
@@ -134,7 +131,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
       return;
     }
     if (isOwn) {
-      Alert.alert(t.pdOwnTitle, t.pdOwnMessage);
+      toast.show(t.pdOwnMessage, { tone: 'neutral' });
       return;
     }
     setPriceInput(String(Math.round(product.price)));
@@ -151,20 +148,20 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   const handleCall = () => {
     const phone = seller?.phoneNumber;
     if (!phone) {
-      Alert.alert(t.pdContactHiddenTitle, t.pdPhoneHidden);
+      toast.show(t.pdPhoneHidden, { tone: 'neutral' });
       return;
     }
-    Linking.openURL(`tel:${phone}`).catch(() => Alert.alert(t.pdCall, phone));
+    Linking.openURL(`tel:${phone}`).catch(() => toast.show(`${t.pdCall}: ${phone}`));
   };
 
   const handleEmail = () => {
     const email = seller?.email;
     if (!email) {
-      Alert.alert(t.pdContactHiddenTitle, t.pdEmailHidden);
+      toast.show(t.pdEmailHidden, { tone: 'neutral' });
       return;
     }
     Linking.openURL(`mailto:${email}?subject=${encodeURIComponent(product.title)}`).catch(() =>
-      Alert.alert(t.pdEmail, email),
+      toast.show(`${t.pdEmail}: ${email}`),
     );
   };
 

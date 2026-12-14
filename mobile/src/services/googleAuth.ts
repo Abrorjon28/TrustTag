@@ -194,7 +194,7 @@ export async function promptGoogleAuth(options: {
               reject(new Error('Google javobida token topilmadi'));
             }
           }
-        } catch (e) {
+        } catch {
           // Cross-origin checks during redirect are expected
         }
       }, 500);

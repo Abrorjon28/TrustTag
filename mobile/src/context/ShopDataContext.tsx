@@ -33,12 +33,12 @@ export function ShopDataProvider({ children }: { children: React.ReactNode }) {
   const { currentUser } = useAuth();
   const userId = currentUser?.id;
 
-  const [favoriteProductIds, setFavoriteProductIds] = useState<string[]>([]);
-  const [favoriteProducts, setFavoriteProducts] = useState<Product[]>([]);
-  const [userProfileData, setUserProfileData] = useState<any>(null);
-  const [userTrades, setUserTrades] = useState<TradeSession[]>([]);
+  const [favoriteProductIds, setFavoriteProductIds] = useState<{ ownerId: string; items: string[] }>({ ownerId: '', items: [] });
+  const [favoriteProducts, setFavoriteProducts] = useState<{ ownerId: string; items: Product[] }>({ ownerId: '', items: [] });
+  const [userProfileData, setUserProfileData] = useState<{ ownerId: string; data: any }>({ ownerId: '', data: null });
+  const [userTrades, setUserTrades] = useState<{ ownerId: string; items: TradeSession[] }>({ ownerId: '', items: [] });
   const [isLoadingTrades, setIsLoadingTrades] = useState(false);
-  const [myProducts, setMyProducts] = useState<Product[]>([]);
+  const [myProducts, setMyProducts] = useState<{ ownerId: string; items: Product[] }>({ ownerId: '', items: [] });
   const [isLoadingMyProducts, setIsLoadingMyProducts] = useState(false);
   const [productsVersion, setProductsVersion] = useState(0);
 
@@ -46,8 +46,8 @@ export function ShopDataProvider({ children }: { children: React.ReactNode }) {
     if (!userId) return;
     try {
       const favs = await api.getFavorites(userId);
-      setFavoriteProducts(favs);
-      setFavoriteProductIds(favs.map((f: any) => f.id));
+      setFavoriteProducts({ ownerId: userId, items: favs });
+      setFavoriteProductIds({ ownerId: userId, items: favs.map((f: any) => f.id) });
     } catch (err) {
       console.error('Failed to load favorites:', err);
     }
@@ -58,9 +58,13 @@ export function ShopDataProvider({ children }: { children: React.ReactNode }) {
       if (!userId) return;
       try {
         const res = await api.toggleFavorite(userId, productId);
-        setFavoriteProductIds((prev) =>
-          res.isFavorite ? [...prev, productId] : prev.filter((id) => id !== productId),
-        );
+        setFavoriteProductIds((prev) => {
+          const base = prev.ownerId === userId ? prev.items : [];
+          return {
+            ownerId: userId,
+            items: res.isFavorite ? [...base, productId] : base.filter((id) => id !== productId),
+          };
+        });
         fetchFavorites();
       } catch (err) {
         console.error('Toggle favorite error:', err);
@@ -72,7 +76,8 @@ export function ShopDataProvider({ children }: { children: React.ReactNode }) {
   const fetchUserProfile = useCallback(async () => {
     if (!userId) return;
     try {
-      setUserProfileData(await api.getUserProfile(userId));
+      const data = await api.getUserProfile(userId);
+      setUserProfileData({ ownerId: userId, data });
     } catch (err) {
       console.error('Failed to load user profile:', err);
     }
@@ -82,7 +87,8 @@ export function ShopDataProvider({ children }: { children: React.ReactNode }) {
     if (!userId) return;
     try {
       setIsLoadingTrades(true);
-      setUserTrades(await api.getUserTrades(userId));
+      const items = await api.getUserTrades(userId);
+      setUserTrades({ ownerId: userId, items });
     } catch (err) {
       console.error('Failed to fetch trades:', err);
     } finally {
@@ -94,7 +100,8 @@ export function ShopDataProvider({ children }: { children: React.ReactNode }) {
     if (!userId) return;
     try {
       setIsLoadingMyProducts(true);
-      setMyProducts(await api.getSellerProducts(userId));
+      const items = await api.getSellerProducts(userId);
+      setMyProducts({ ownerId: userId, items });
     } catch (err) {
       console.error('Failed to fetch seller products:', err);
     } finally {
@@ -104,50 +111,74 @@ export function ShopDataProvider({ children }: { children: React.ReactNode }) {
 
   const notifyProductsChanged = useCallback(() => setProductsVersion((v) => v + 1), []);
 
-  // Load on sign-in; drop the previous user's data on sign-out / account switch.
   useEffect(() => {
-    if (userId) {
-      fetchFavorites();
-      fetchUserProfile();
-      return;
-    }
-    /* eslint-disable react-hooks/set-state-in-effect -- reset on sign-out */
-    setFavoriteProductIds([]);
-    setFavoriteProducts([]);
-    setUserProfileData(null);
-    setUserTrades([]);
-    setMyProducts([]);
-    /* eslint-enable react-hooks/set-state-in-effect */
-  }, [userId, fetchFavorites, fetchUserProfile]);
+    if (!userId) return;
+    let active = true;
+    api
+      .getFavorites(userId)
+      .then((favs) => {
+        if (!active) return;
+        setFavoriteProducts({ ownerId: userId, items: favs });
+        setFavoriteProductIds({ ownerId: userId, items: favs.map((f: any) => f.id) });
+      })
+      .catch((err) => console.error('Failed to load favorites:', err));
+    api
+      .getUserProfile(userId)
+      .then((data) => {
+        if (active) setUserProfileData({ ownerId: userId, data });
+      })
+      .catch((err) => console.error('Failed to load user profile:', err));
+    return () => {
+      active = false;
+    };
+  }, [userId]);
+
+  const activeFavIds = useMemo(
+    () => (userId && favoriteProductIds.ownerId === userId ? favoriteProductIds.items : []),
+    [userId, favoriteProductIds],
+  );
+  const activeFavProducts = useMemo(
+    () => (userId && favoriteProducts.ownerId === userId ? favoriteProducts.items : []),
+    [userId, favoriteProducts],
+  );
+  const activeProfileData = userId && userProfileData.ownerId === userId ? userProfileData.data : null;
+  const activeTrades = useMemo(
+    () => (userId && userTrades.ownerId === userId ? userTrades.items : []),
+    [userId, userTrades],
+  );
+  const activeMyProducts = useMemo(
+    () => (userId && myProducts.ownerId === userId ? myProducts.items : []),
+    [userId, myProducts],
+  );
 
   const value = useMemo(
     () => ({
-      favoriteProductIds,
-      favoriteProducts,
+      favoriteProductIds: activeFavIds,
+      favoriteProducts: activeFavProducts,
       fetchFavorites,
       toggleFavorite,
-      userProfileData,
+      userProfileData: activeProfileData,
       fetchUserProfile,
-      userTrades,
+      userTrades: activeTrades,
       isLoadingTrades,
       fetchUserTrades,
-      myProducts,
+      myProducts: activeMyProducts,
       isLoadingMyProducts,
       fetchMyProducts,
       productsVersion,
       notifyProductsChanged,
     }),
     [
-      favoriteProductIds,
-      favoriteProducts,
+      activeFavIds,
+      activeFavProducts,
       fetchFavorites,
       toggleFavorite,
-      userProfileData,
+      activeProfileData,
       fetchUserProfile,
-      userTrades,
+      activeTrades,
       isLoadingTrades,
       fetchUserTrades,
-      myProducts,
+      activeMyProducts,
       isLoadingMyProducts,
       fetchMyProducts,
       productsVersion,

@@ -49,48 +49,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     await Promise.all([removeItem(STORAGE_KEY_TOKEN), removeItem(STORAGE_KEY_USER)]);
   };
 
-  // Restore saved session on launch (web: localStorage, native: SecureStore)
-  const restoreSession = async () => {
-    try {
-      const savedToken = await readItem(STORAGE_KEY_TOKEN);
-      if (!savedToken) return;
-
-      setAuthToken(savedToken);
-      setTokenState(savedToken);
-
-      // Show the cached profile immediately (works offline), then verify.
-      const savedUserStr = await readItem(STORAGE_KEY_USER);
-      if (savedUserStr) {
-        try {
-          setCurrentUser(JSON.parse(savedUserStr));
-        } catch {
-          await removeItem(STORAGE_KEY_USER);
-        }
-      }
-
-      try {
-        const me = await api.getMe();
-        if (me) {
-          setCurrentUser(me);
-          await writeItem(STORAGE_KEY_USER, JSON.stringify(me));
-        }
-      } catch (e: any) {
-        // 401/403 = token expired, revoked or account banned/deleted: drop it.
-        // Anything else (offline, 5xx) keeps the cached session.
-        if (e?.status === 401 || e?.status === 403) {
-          await clearSession();
-        } else if (!savedUserStr) {
-          // No cached profile and the server is unreachable: nothing to show.
-          console.log('Session restore: server unreachable, will stay logged out');
-          setAuthToken(null);
-          setTokenState(null);
-        }
-      }
-    } catch (err) {
-      console.error('Failed to restore session:', err);
-    }
-  };
-
   const fetchUsers = async () => {
     try {
       const data = await api.getUsers();
@@ -105,9 +63,49 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   useEffect(() => {
-    restoreSession().then(() => {
-      fetchUsers();
-    });
+    let active = true;
+    const init = async () => {
+      try {
+        const savedToken = await readItem(STORAGE_KEY_TOKEN);
+        if (savedToken && active) {
+          setAuthToken(savedToken);
+          setTokenState(savedToken);
+
+          const savedUserStr = await readItem(STORAGE_KEY_USER);
+          if (savedUserStr && active) {
+            try {
+              setCurrentUser(JSON.parse(savedUserStr));
+            } catch {
+              await removeItem(STORAGE_KEY_USER);
+            }
+          }
+
+          try {
+            const me = await api.getMe();
+            if (me && active) {
+              setCurrentUser(me);
+              await writeItem(STORAGE_KEY_USER, JSON.stringify(me));
+            }
+          } catch (e: any) {
+            if (e?.status === 401 || e?.status === 403) {
+              await clearSession();
+            } else if (!savedUserStr && active) {
+              console.log('Session restore: server unreachable, will stay logged out');
+              setAuthToken(null);
+              setTokenState(null);
+            }
+          }
+        }
+      } catch (err) {
+        console.error('Failed to restore session:', err);
+      } finally {
+        if (active) await fetchUsers();
+      }
+    };
+    void init();
+    return () => {
+      active = false;
+    };
   }, []);
 
   const loginWithToken = async (user: User, newToken: string) => {
@@ -156,7 +154,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           await loginWithToken(authRes.user, authRes.token);
           return;
         }
-      } catch (e) {
+      } catch {
         // Fallback if demoLogin unavailable
         if (found.phoneNumber) {
           try {

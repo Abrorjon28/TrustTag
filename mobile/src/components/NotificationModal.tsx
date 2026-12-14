@@ -1,17 +1,50 @@
-import React, { useState, useEffect } from 'react';
-import { View, Text, Modal, TouchableOpacity, ScrollView, StyleSheet, ActivityIndicator } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
-import { THEME } from '../theme';
-import { useAuth } from '../context/AuthContext';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { AppNotification } from '../types';
 import { api } from '../api/client';
-import { WebModalFrame } from './WebModalFrame';
+import { useAuth } from '../context/AuthContext';
+import { useInbox } from '../context/InboxContext';
+import { useTranslation } from '../locales/i18n';
+import { Icon, IconName, useTheme } from '../design';
+import { dayKey, dayLabel, formatWhen } from '../utils/time';
+import { Badge, Button, Divider, EmptyState, ListRow, Sheet, Skeleton, Text, useToast } from './ui';
 
 interface NotificationModalProps {
   visible: boolean;
   onClose: () => void;
-  onSelectNotification: (linkId?: string | null) => void;
+  onSelectNotification?: (linkId: string | null) => void;
   onRequireAuth?: () => void;
-  onNotificationsUpdated?: () => void;
+}
+
+interface DayGroup {
+  key: string;
+  label: string;
+  items: AppNotification[];
+}
+
+function iconFor(type?: string | null): IconName {
+  switch (type) {
+    case 'NEW_MESSAGE':
+      return 'chat';
+    case 'TRADE_PAID':
+    case 'WALLET_TOPUP':
+    case 'WALLET_CREDIT':
+      return 'shield';
+    case 'TRADE_SHIPPED':
+      return 'package';
+    case 'TRADE_COMPLETED':
+      return 'check-circle';
+    case 'TRADE_DISPUTED':
+    case 'DISPUTE_OPENED':
+    case 'DISPUTE_RESOLVED':
+      return 'flag';
+    default:
+      return 'bell';
+  }
+}
+
+function stripLeadingEmoji(raw: string): string {
+  return raw.replace(/^(?:[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]\uFE0F?\u200D?)+\s*/u, '').trim() || raw;
 }
 
 export const NotificationModal: React.FC<NotificationModalProps> = ({
@@ -19,262 +52,294 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
   onClose,
   onSelectNotification,
   onRequireAuth,
-  onNotificationsUpdated,
 }) => {
   const { currentUser } = useAuth();
-  const [notifications, setNotifications] = useState<any[]>([]);
-  const [unreadCount, setUnreadCount] = useState(0);
-  const [isLoading, setIsLoading] = useState(false);
+  const { markAllRead, markOneRead } = useInbox();
+  const { t, lang } = useTranslation();
+  const { colors, radii, space } = useTheme();
+  const toast = useToast();
 
-  const loadNotifications = async () => {
-    if (!currentUser) {
-      setIsLoading(false);
-      return;
-    }
-    setIsLoading(true);
-    try {
-      const data = await api.getNotifications(currentUser.id);
-      setNotifications(data.notifications || []);
-      setUnreadCount(data.unreadCount || 0);
-    } catch (err) {
-      console.error('Failed to load notifications:', err);
-    } finally {
-      setIsLoading(false);
-    }
-  };
+  const userId = currentUser?.id ?? '';
+  const [reloadKey, setReloadKey] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
+  const [busyAll, setBusyAll] = useState(false);
+  const [dataState, setDataState] = useState<{
+    key: string;
+    items: AppNotification[];
+    unread: number;
+    error: boolean;
+  } | null>(null);
+
+  const loadKey = userId ? `${userId}:${reloadKey}` : '';
 
   useEffect(() => {
-    if (visible) {
-      if (currentUser) {
-        loadNotifications();
+    if (!visible || !userId) return;
+    let active = true;
+    const reqKey = loadKey;
+    api
+      .getNotifications(userId)
+      .then((res) => {
+        if (!active) return;
+        setDataState({
+          key: reqKey,
+          items: Array.isArray(res.notifications) ? res.notifications : [],
+          unread: Number(res.unreadCount) || 0,
+          error: false,
+        });
+      })
+      .catch(() => {
+        if (!active) return;
+        setDataState((prev) => ({
+          key: reqKey,
+          items: prev?.key.startsWith(`${userId}:`) ? prev.items : [],
+          unread: prev?.key.startsWith(`${userId}:`) ? prev.unread : 0,
+          error: true,
+        }));
+      })
+      .finally(() => {
+        if (active) setRefreshing(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [visible, userId, loadKey]);
+
+  const isSameUser = Boolean(userId && dataState?.key.startsWith(`${userId}:`));
+  const notifications = useMemo(() => (isSameUser && dataState ? dataState.items : []), [isSameUser, dataState]);
+  const unreadCount = isSameUser && dataState ? dataState.unread : 0;
+  const loadError = isSameUser && dataState?.error && notifications.length === 0;
+  const isLoading = Boolean(visible && userId && !refreshing && dataState?.key !== loadKey);
+
+  const groups = useMemo<DayGroup[]>(() => {
+    const map = new Map<string, DayGroup>();
+    const labels = { today: t.ntToday, yesterday: t.ntYesterday };
+    for (const item of notifications) {
+      const k = dayKey(item.createdAt);
+      const existing = map.get(k);
+      if (existing) {
+        existing.items.push(item);
       } else {
-        setNotifications([]);
-        setUnreadCount(0);
-        setIsLoading(false);
+        map.set(k, {
+          key: k,
+          label: dayLabel(item.createdAt, lang, labels),
+          items: [item],
+        });
       }
     }
-  }, [visible, currentUser?.id]);
+    return Array.from(map.values());
+  }, [notifications, lang, t.ntToday, t.ntYesterday]);
 
-  const handleMarkAllRead = async () => {
-    if (!currentUser) return;
-    await api.markNotificationsRead(currentUser.id);
-    await loadNotifications();
-    onNotificationsUpdated?.();
-  };
+  const relativeTime = useCallback(
+    (iso: string) => {
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return '';
+      const diffMins = Math.floor((Date.now() - d.getTime()) / 60_000);
+      if (diffMins < 1) return t.ntJustNow;
+      if (diffMins < 60) return t.ntMinAgo.replace('{n}', String(diffMins));
+      const diffHours = Math.floor(diffMins / 60);
+      if (diffHours < 24) return t.ntHourAgo.replace('{n}', String(diffHours));
+      return formatWhen(iso, lang);
+    },
+    [lang, t.ntJustNow, t.ntMinAgo, t.ntHourAgo],
+  );
 
-  const handleSelectItem = async (item: any) => {
-    if (currentUser && !item.isRead) {
-      api.markNotificationsRead(currentUser.id, item.id)
-        .then(() => onNotificationsUpdated?.())
-        .catch(() => {});
+  const handleMarkAll = async () => {
+    if (!userId || unreadCount === 0 || busyAll) return;
+    setBusyAll(true);
+    try {
+      await markAllRead();
+      setDataState((prev) =>
+        prev
+          ? {
+              ...prev,
+              unread: 0,
+              items: prev.items.map((n) => ({ ...n, isRead: true })),
+            }
+          : prev,
+      );
+    } catch {
+      toast.show(t.trErrorGeneric, { tone: 'danger' });
+    } finally {
+      setBusyAll(false);
     }
-    onSelectNotification(item.linkId);
-    onClose();
   };
 
-  if (!visible) return null;
+  const handlePress = (item: AppNotification) => {
+    if (!item.isRead) {
+      setDataState((prev) =>
+        prev
+          ? {
+              ...prev,
+              unread: Math.max(0, prev.unread - 1),
+              items: prev.items.map((n) => (n.id === item.id ? { ...n, isRead: true } : n)),
+            }
+          : prev,
+      );
+      void markOneRead(item.id).catch(() => {});
+    }
+    if (item.linkId && onSelectNotification) {
+      onClose();
+      onSelectNotification(item.linkId);
+    }
+  };
+
+  const renderBody = () => {
+    if (!currentUser) {
+      return (
+        <EmptyState
+          icon="bell"
+          title={t.ntGuestTitle}
+          message={t.ntGuestSub}
+          actionLabel={onRequireAuth ? t.signInBtn : undefined}
+          onAction={onRequireAuth}
+        />
+      );
+    }
+
+    if (isLoading && notifications.length === 0) {
+      return (
+        <View style={{ gap: space.md, paddingVertical: space.md }}>
+          {[0, 1, 2, 3].map((row) => (
+            <View key={row} style={[styles.skeletonRow, { gap: space.md }]}>
+              <Skeleton width={40} height={40} radius={20} />
+              <View style={[styles.flex, { gap: space.xs }]}>
+                <Skeleton width="65%" height={14} />
+                <Skeleton width="90%" height={12} />
+              </View>
+            </View>
+          ))}
+        </View>
+      );
+    }
+
+    if (loadError) {
+      return (
+        <EmptyState
+          icon="clock"
+          title={t.ntLoadError}
+          actionLabel={t.ntRetry}
+          onAction={() => setReloadKey((k) => k + 1)}
+        />
+      );
+    }
+
+    if (notifications.length === 0) {
+      return <EmptyState icon="bell" title={t.ntEmptyTitle} message={t.ntEmptySub} />;
+    }
+
+    return (
+      <>
+        {unreadCount > 0 ? (
+          <View style={[styles.topActions, { marginBottom: space.sm, gap: space.sm }]}>
+            <Badge label={t.ntUnreadCount.replace('{n}', String(unreadCount))} tone="accent" />
+            <Button
+              label={t.ntMarkAllRead}
+              icon="check"
+              variant="quiet"
+              size="sm"
+              loading={busyAll}
+              onPress={handleMarkAll}
+            />
+          </View>
+        ) : null}
+
+        <ScrollView
+          style={styles.listScroll}
+          showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => {
+                setRefreshing(true);
+                setReloadKey((k) => k + 1);
+              }}
+              tintColor={colors.ink}
+              colors={[colors.ink]}
+            />
+          }
+        >
+          <View style={{ gap: space.lg, paddingBottom: space.md }}>
+            {groups.map((group) => (
+              <View key={group.key}>
+                {group.label ? (
+                  <Text variant="label" tone="muted" style={{ marginBottom: space.xs }}>
+                    {group.label}
+                  </Text>
+                ) : null}
+                <View>
+                  {group.items.map((item, idx) => {
+                    const unread = !item.isRead;
+                    return (
+                      <View key={item.id}>
+                        {idx > 0 ? <Divider /> : null}
+                        <ListRow
+                          leading={
+                            <View
+                              style={[
+                                styles.iconCircle,
+                                {
+                                  backgroundColor: unread ? colors.accentTint : colors.paper,
+                                  borderRadius: radii.pill,
+                                },
+                              ]}
+                            >
+                              <Icon
+                                name={iconFor(item.type)}
+                                size={18}
+                                color={unread ? colors.ink : colors.muted}
+                              />
+                              {unread ? (
+                                <View
+                                  style={[
+                                    styles.unreadDot,
+                                    { backgroundColor: colors.accent, borderColor: colors.surface },
+                                  ]}
+                                />
+                              ) : null}
+                            </View>
+                          }
+                          title={stripLeadingEmoji(item.title)}
+                          subtitle={item.body}
+                          trailing={
+                            <Text variant="small" tone="muted">
+                              {relativeTime(item.createdAt)}
+                            </Text>
+                          }
+                          showChevron={Boolean(item.linkId)}
+                          onPress={() => handlePress(item)}
+                        />
+                      </View>
+                    );
+                  })}
+                </View>
+              </View>
+            ))}
+          </View>
+        </ScrollView>
+      </>
+    );
+  };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
-      <WebModalFrame>
-      <View style={styles.container}>
-        {/* Header */}
-        <View style={styles.header}>
-          <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-            <Ionicons name="arrow-back" size={24} color={THEME.colors.textPrimary} />
-          </TouchableOpacity>
-          <Text style={styles.headerTitle}>Bildirishnomalar ({unreadCount})</Text>
-          {unreadCount > 0 ? (
-            <TouchableOpacity onPress={handleMarkAllRead} style={styles.markReadBtn}>
-              <Text style={styles.markReadText}>O'qildi</Text>
-            </TouchableOpacity>
-          ) : (
-            <View style={{ width: 60 }} />
-          )}
-        </View>
-
-        {!currentUser ? (
-          <View style={styles.emptyCenter}>
-            <Ionicons name="notifications-outline" size={48} color={THEME.colors.textMuted} />
-            <Text style={styles.emptyTitle}>Tizimga kiring</Text>
-            <Text style={styles.emptySub}>
-              Savdo bildirishnomalari va xabarlarni ko'rish uchun akkauntingizga kiring.
-            </Text>
-            <TouchableOpacity
-              style={{ marginTop: 12, backgroundColor: THEME.colors.primary, paddingHorizontal: 20, paddingVertical: 10, borderRadius: 10 }}
-              onPress={() => {
-                onClose();
-                onRequireAuth?.();
-              }}
-            >
-              <Text style={{ color: '#FFF', fontWeight: '700' }}>Kirish</Text>
-            </TouchableOpacity>
-          </View>
-        ) : isLoading ? (
-          <View style={styles.loaderCenter}>
-            <ActivityIndicator size="large" color={THEME.colors.primary} />
-          </View>
-        ) : notifications.length === 0 ? (
-          <View style={styles.emptyCenter}>
-            <Ionicons name="notifications-off-outline" size={48} color={THEME.colors.textMuted} />
-            <Text style={styles.emptyTitle}>Bildirishnomalar yo'q</Text>
-            <Text style={styles.emptySub}>
-              Savdolaringizda pul kiritilganda, yechilganda yoki yangi xabar kelganda shu yerda ko'rinadi!
-            </Text>
-          </View>
-        ) : (
-          <ScrollView style={styles.body} showsVerticalScrollIndicator={false}>
-            {notifications.map((item) => (
-              <TouchableOpacity
-                key={item.id}
-                style={[styles.itemCard, !item.isRead && styles.itemCardUnread]}
-                onPress={() => handleSelectItem(item)}
-              >
-                <View style={styles.iconBox}>
-                  <Ionicons
-                    name={
-                      item.type === 'TRADE_DEPOSIT'
-                        ? 'shield-checkmark'
-                        : item.type === 'TRADE_RECEIVED'
-                        ? 'checkmark-circle'
-                        : item.type === 'TRADE_WITHDRAWN'
-                        ? 'warning'
-                        : item.type === 'REPORT_FILED'
-                        ? 'alert-circle'
-                        : 'chatbubble-ellipses'
-                    }
-                    size={22}
-                    color={
-                      item.type === 'TRADE_WITHDRAWN' || item.type === 'REPORT_FILED'
-                        ? THEME.colors.alertRed
-                        : item.type === 'TRADE_DEPOSIT' || item.type === 'TRADE_RECEIVED'
-                        ? THEME.colors.safeGreen
-                        : THEME.colors.primary
-                    }
-                  />
-                </View>
-                <View style={styles.infoCol}>
-                  <Text style={styles.itemTitle}>{item.title}</Text>
-                  <Text style={styles.itemMessage}>{item.message}</Text>
-                  <Text style={styles.itemTime}>
-                    {new Date(item.createdAt).toLocaleString()}
-                  </Text>
-                </View>
-                {!item.isRead && <View style={styles.unreadDot} />}
-              </TouchableOpacity>
-            ))}
-          </ScrollView>
-        )}
-      </View>
-      </WebModalFrame>
-    </Modal>
+    <Sheet visible={visible} onClose={onClose} title={t.ntTitle}>
+      {renderBody()}
+    </Sheet>
   );
 };
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: THEME.colors.canvasBg,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    paddingBottom: 10,
-    backgroundColor: '#FFFFFF',
-    borderBottomWidth: 1,
-    borderBottomColor: THEME.colors.borderSubtle,
-  },
-  closeBtn: {
-    padding: 6,
-  },
-  headerTitle: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: THEME.colors.textPrimary,
-  },
-  markReadBtn: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-  },
-  markReadText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: THEME.colors.primary,
-  },
-  loaderCenter: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  emptyCenter: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 30,
-    gap: 8,
-  },
-  emptyTitle: {
-    fontSize: 17,
-    fontWeight: '800',
-    color: THEME.colors.textPrimary,
-  },
-  emptySub: {
-    fontSize: 12,
-    color: THEME.colors.textSecondary,
-    textAlign: 'center',
-    lineHeight: 18,
-  },
-  body: {
-    flex: 1,
-    padding: 12,
-  },
-  itemCard: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    backgroundColor: '#FFFFFF',
-    padding: 14,
-    borderRadius: THEME.borderRadius.md,
-    marginBottom: 8,
-    ...THEME.shadows.card,
-  },
-  itemCardUnread: {
-    borderLeftWidth: 4,
-    borderLeftColor: THEME.colors.primary,
-    backgroundColor: '#FFFBF9',
-  },
-  iconBox: {
-    marginRight: 12,
-    marginTop: 2,
-  },
-  infoCol: {
-    flex: 1,
-  },
-  itemTitle: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: THEME.colors.textPrimary,
-  },
-  itemMessage: {
-    fontSize: 12,
-    color: THEME.colors.textSecondary,
-    marginTop: 3,
-    lineHeight: 16,
-  },
-  itemTime: {
-    fontSize: 10,
-    color: THEME.colors.textMuted,
-    marginTop: 4,
-  },
+  flex: { flex: 1, minWidth: 0 },
+  skeletonRow: { flexDirection: 'row', alignItems: 'center' },
+  topActions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' },
+  listScroll: { maxHeight: 520 },
+  iconCircle: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
   unreadDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: THEME.colors.primary,
-    marginLeft: 8,
-    marginTop: 6,
+    position: 'absolute',
+    top: 2,
+    right: 2,
+    width: 9,
+    height: 9,
+    borderRadius: 5,
+    borderWidth: 1.5,
   },
 });
-

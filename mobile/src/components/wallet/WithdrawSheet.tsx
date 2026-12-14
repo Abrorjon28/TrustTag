@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useTheme } from '../../design';
 import { Button, Chip, Input, Sheet, Text, useToast } from '../ui';
@@ -30,15 +30,17 @@ export function WithdrawSheet({ visible, userId, available, onClose, onDone }: P
   const [amountError, setAmountError] = useState<string | null>(null);
   const [cardError, setCardError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [prevVisible, setPrevVisible] = useState(visible);
 
-  useEffect(() => {
+  if (visible !== prevVisible) {
+    setPrevVisible(visible);
     if (visible) {
       setAmount('');
       setCard('');
       setAmountError(null);
       setCardError(null);
     }
-  }, [visible]);
+  }
 
   const currency = t.uiCurrency;
   const minLabel = formatPrice(WITHDRAW_MIN, currency);

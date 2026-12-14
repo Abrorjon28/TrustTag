@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import Animated, {
   FadeInDown,
@@ -55,7 +55,7 @@ export function MarketplaceScreen() {
   const { openAuth, openLocationPicker, openAdmin, openNotifications, openProduct } = useAppModals();
   // Products & Feed State
   const [products, setProducts] = useState<Product[]>([]);
-  const [isLoadingProducts, setIsLoadingProducts] = useState(true);
+  const [settledKey, setSettledKey] = useState('');
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [hasMoreProducts, setHasMoreProducts] = useState(false);
   const [isLoadingMoreProducts, setIsLoadingMoreProducts] = useState(false);
@@ -77,7 +77,7 @@ export function MarketplaceScreen() {
   const [filterModalVisible, setFilterModalVisible] = useState(false);
 
   // Fetch Products based on all active filters (paged: PRODUCTS_PAGE_SIZE per request)
-  const buildProductParams = () => {
+  const buildProductParams = useCallback(() => {
     const params: any = {};
     if (searchQuery) params.search = searchQuery;
     if (selectedCategory && selectedCategory !== 'All') params.category = selectedCategory;
@@ -95,12 +95,18 @@ export function MarketplaceScreen() {
     if (selectedDistrict) params.customerDistrictId = selectedDistrict.id;
     if (selectedCity) params.customerCityId = selectedCity.id;
     return params;
-  };
+  }, [searchQuery, selectedCategory, productTypeFilter, sortBy, productFilters, selectedRegion, selectedDistrict, selectedCity]);
 
-  const fetchProducts = async () => {
+  const filterKey = useMemo(
+    () => `${JSON.stringify(buildProductParams())}|v${productsVersion}`,
+    [buildProductParams, productsVersion],
+  );
+  const isLoadingProducts = settledKey !== filterKey;
+
+  const fetchProducts = useCallback(async () => {
     const reqId = ++productsRequestId.current;
+    const reqKey = filterKey;
     try {
-      setIsLoadingProducts(true);
       const data = await api.getProducts({ ...buildProductParams(), limit: PRODUCTS_PAGE_SIZE, offset: 0 });
       if (reqId !== productsRequestId.current) return;
       setProducts(data);
@@ -110,11 +116,11 @@ export function MarketplaceScreen() {
       console.error('Failed to load products:', err);
     } finally {
       if (reqId === productsRequestId.current) {
-        setIsLoadingProducts(false);
+        setSettledKey(reqKey);
         setIsRefreshing(false);
       }
     }
-  };
+  }, [buildProductParams, filterKey]);
 
   const loadMoreProducts = async () => {
     if (!hasMoreProducts || isLoadingProducts || loadingMoreRef.current) return;
@@ -142,12 +148,30 @@ export function MarketplaceScreen() {
   };
 
   useEffect(() => {
-    fetchProducts();
-  }, [searchQuery, selectedCategory, productTypeFilter, sortBy, productFilters, selectedRegion, selectedDistrict, selectedCity, productsVersion]);
+    const reqId = ++productsRequestId.current;
+    const reqKey = filterKey;
+    api
+      .getProducts({ ...buildProductParams(), limit: PRODUCTS_PAGE_SIZE, offset: 0 })
+      .then((data) => {
+        if (reqId !== productsRequestId.current) return;
+        setProducts(data);
+        setHasMoreProducts(data.length === PRODUCTS_PAGE_SIZE);
+        setFeedEpoch((e) => e + 1);
+      })
+      .catch((err) => console.error('Failed to load products:', err))
+      .finally(() => {
+        if (reqId === productsRequestId.current) {
+          setSettledKey(reqKey);
+          setIsRefreshing(false);
+        }
+      });
+  }, [buildProductParams, filterKey]);
 
   // The scroll handler runs on the UI thread; it reaches the latest loadMoreProducts through this ref.
   const loadMoreLatest = useRef(loadMoreProducts);
-  loadMoreLatest.current = loadMoreProducts;
+  useEffect(() => {
+    loadMoreLatest.current = loadMoreProducts;
+  });
   const onNearEnd = useCallback(() => {
     loadMoreLatest.current();
   }, []);

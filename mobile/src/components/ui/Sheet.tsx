@@ -36,27 +36,30 @@ export function Sheet({ visible, onClose, title, children, dismissible = true, c
   const translateY = useSharedValue(OFFSCREEN);
   const backdrop = useSharedValue(0);
 
+  if (visible && !mounted) {
+    setMounted(true);
+  }
+
   useEffect(() => {
     if (visible) {
-      setMounted(true);
       if (reduced) {
-        translateY.value = 0;
-        backdrop.value = 1;
+        translateY.set(0);
+        backdrop.set(1);
       } else {
-        translateY.value = withSpring(0, motion.spring);
-        backdrop.value = withTiming(1, { duration: motion.duration.base, easing: motion.easing });
+        translateY.set(withSpring(0, motion.spring));
+        backdrop.set(withTiming(1, { duration: motion.duration.base, easing: motion.easing }));
       }
     } else if (mounted) {
       const unmount = () => setMounted(false);
       if (reduced) {
-        translateY.value = OFFSCREEN;
-        backdrop.value = 0;
+        translateY.set(OFFSCREEN);
+        backdrop.set(0);
         unmount();
       } else {
-        backdrop.value = withTiming(0, { duration: motion.duration.base, easing: motion.easing });
-        translateY.value = withTiming(OFFSCREEN, { duration: motion.duration.base, easing: motion.easing }, (done) => {
+        backdrop.set(withTiming(0, { duration: motion.duration.base, easing: motion.easing }));
+        translateY.set(withTiming(OFFSCREEN, { duration: motion.duration.base, easing: motion.easing }, (done) => {
           if (done) scheduleOnRN(unmount);
-        });
+        }));
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -68,14 +71,14 @@ export function Sheet({ visible, onClose, title, children, dismissible = true, c
     failOffsetX: [-16, 16],
     onUpdate: (e) => {
       'worklet';
-      translateY.value = Math.max(0, e.translationY);
+      translateY.set(Math.max(0, e.translationY));
     },
     onDeactivate: (e) => {
       'worklet';
       if (!e.canceled && (e.translationY > DISMISS_DISTANCE || e.velocityY > DISMISS_VELOCITY)) {
         scheduleOnRN(onClose);
       } else {
-        translateY.value = withSpring(0, motion.spring);
+        translateY.set(withSpring(0, motion.spring));
       }
     },
   });

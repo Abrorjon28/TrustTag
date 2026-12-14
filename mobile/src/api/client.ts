@@ -1,4 +1,5 @@
 import { Platform } from 'react-native';
+import type { AppNotification } from '../types';
 
 // Support production remote backend (Render / Vercel) via EXPO_PUBLIC_API_URL, fallback to localhost
 const ENV_API_URL = process.env.EXPO_PUBLIC_API_URL;
@@ -355,7 +356,7 @@ export const api = {
 
   // Notifications
   getNotifications: (userId: string) =>
-    request<{ notifications: any[]; unreadCount: number }>(`/users/${userId}/notifications`),
+    request<{ notifications: AppNotification[]; unreadCount: number }>(`/users/${userId}/notifications`),
 
   markNotificationsRead: (userId: string, notificationId?: string) =>
     request<{ success: boolean }>(`/users/${userId}/notifications/mark-read`, {

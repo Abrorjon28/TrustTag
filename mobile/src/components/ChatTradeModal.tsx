@@ -152,9 +152,13 @@ function LinkAction({
   );
 }
 
-export const ChatTradeModal: React.FC<ChatTradeModalProps> = ({
+export const ChatTradeModal: React.FC<ChatTradeModalProps> = (props) => {
+  if (!props.visible || !props.tradeId) return null;
+  return <ChatTradeInner key={props.tradeId} {...props} tradeId={props.tradeId} />;
+};
+
+const ChatTradeInner: React.FC<Omit<ChatTradeModalProps, 'tradeId'> & { tradeId: string }> = ({
   tradeId,
-  visible,
   refreshTrigger = 0,
   onClose,
   onOpenReport,
@@ -194,7 +198,6 @@ export const ChatTradeModal: React.FC<ChatTradeModalProps> = ({
   const prevStatus = useRef<string | null>(null);
 
   const loadTradeData = useCallback(async () => {
-    if (!tradeId) return;
     try {
       const data: TradeSession = await api.getTrade(tradeId, currentUser?.id);
       if (knownFor.current !== tradeId) {
@@ -208,25 +211,28 @@ export const ChatTradeModal: React.FC<ChatTradeModalProps> = ({
     } finally {
       setIsLoading(false);
     }
-  }, [tradeId, currentUser?.id, t.trErrorGeneric]);
-
-  // A different trade resets per-room state.
-  useEffect(() => {
-    setTrade(null);
-    setMessages([]);
-    setCollapsed(false);
-    setJustCompleted(false);
-    setHeldAmount(0);
-    setActionError(null);
-    prevStatus.current = null;
-    nearBottom.current = true;
-  }, [tradeId]);
+  }, [tradeId, currentUser, t.trErrorGeneric]);
 
   // Live room: load, join the socket room, append messages, reload on status change.
   useEffect(() => {
-    if (!visible || !tradeId) return;
-    setIsLoading(true);
-    loadTradeData();
+    let active = true;
+    api
+      .getTrade(tradeId, currentUser?.id)
+      .then((data: TradeSession) => {
+        if (!active) return;
+        if (knownFor.current !== tradeId) {
+          knownFor.current = tradeId;
+          knownAtOpen.current = new Set((data.chatMessages || []).map((m) => m.id));
+        }
+        setTrade(data);
+        setMessages(data.chatMessages || []);
+      })
+      .catch((err) => {
+        if (active) setActionError(errorText(err, t.trErrorGeneric));
+      })
+      .finally(() => {
+        if (active) setIsLoading(false);
+      });
 
     const socket = io(SOCKET_URL, { auth: { token } });
     socketRef.current = socket;
@@ -236,33 +242,31 @@ export const ChatTradeModal: React.FC<ChatTradeModalProps> = ({
       markTradeSeen(tradeId);
     });
     const onStatus = () => {
-      loadTradeData();
+      void loadTradeData();
       refreshCurrentUser();
     };
     socket.on('trade_status_updated', onStatus);
     socket.on('trade_status_changed', onStatus);
 
     return () => {
+      active = false;
       socket.emit('leave_trade', tradeId);
       socket.disconnect();
       socketRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible, tradeId, currentUser?.id, token, refreshTrigger]);
+  }, [tradeId, currentUser?.id, token, refreshTrigger]);
 
   const status = trade?.status;
   const agreedPrice = trade?.agreedPrice ?? 0;
 
   // The held amount counts up from zero once the plum panel is on screen.
   useEffect(() => {
-    if (status !== 'MONEY_IN_SAFE_HOLD') return;
-    if (reduced) {
-      setHeldAmount(agreedPrice);
-      return;
-    }
+    if (status !== 'MONEY_IN_SAFE_HOLD' || reduced) return;
     const id = setTimeout(() => setHeldAmount(agreedPrice), 60);
     return () => clearTimeout(id);
   }, [status, agreedPrice, reduced]);
+  const shownHeldAmount = reduced ? agreedPrice : heldAmount;
 
   // Held → completed while the room is open: success haptic and a slide-in amount.
   useEffect(() => {
@@ -277,7 +281,6 @@ export const ChatTradeModal: React.FC<ChatTradeModalProps> = ({
   // The countdown ticks once a minute while money is held after shipping.
   useEffect(() => {
     if (status !== 'MONEY_IN_SAFE_HOLD' || !trade?.autoReleaseAt) return;
-    setNow(Date.now());
     const id = setInterval(() => setNow(Date.now()), MINUTE);
     return () => clearInterval(id);
   }, [status, trade?.autoReleaseAt]);
@@ -298,20 +301,20 @@ export const ChatTradeModal: React.FC<ChatTradeModalProps> = ({
       .replace('{n}', String(trade.buyer?.successfulBuysCount ?? 0));
   }, [trade, isBuyer, t]);
 
-  const countdown = useMemo(() => {
+  const countdown = (() => {
     if (!trade?.autoReleaseAt) return null;
     const time = formatTimeLeft(trade.autoReleaseAt, now, t);
     if (!time) return t.trReleasingSoon;
     return t.trCountdown.replace('{time}', time);
-  }, [trade?.autoReleaseAt, now, t]);
+  })();
 
-  const releaseFill = useMemo(() => {
+  const releaseFill = (() => {
     if (!trade?.shippedAt || !trade.autoReleaseAt) return 0;
     const start = new Date(trade.shippedAt).getTime();
     const end = new Date(trade.autoReleaseAt).getTime();
     if (end <= start) return 1;
     return (now - start) / (end - start);
-  }, [trade?.shippedAt, trade?.autoReleaseAt, now]);
+  })();
 
   const run = async (fn: () => Promise<unknown>, after?: () => void) => {
     setActionError(null);
@@ -403,7 +406,7 @@ export const ChatTradeModal: React.FC<ChatTradeModalProps> = ({
     scrollToEnd(true);
   };
 
-  if (!visible || !tradeId) return null;
+  if (!tradeId) return null;
 
   const held = status === 'MONEY_IN_SAFE_HOLD';
   const shipped = !!trade?.shippedAt;
@@ -458,7 +461,7 @@ export const ChatTradeModal: React.FC<ChatTradeModalProps> = ({
               <Text variant="label" tone="plumSoft">
                 {t.trHeldTitle}
               </Text>
-              <Money amount={heldAmount} size="hero" tone="onPlum" />
+              <Money amount={shownHeldAmount} size="hero" tone="onPlum" />
             </View>
           </View>
 

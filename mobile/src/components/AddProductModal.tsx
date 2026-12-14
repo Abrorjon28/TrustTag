@@ -2,7 +2,7 @@
 // then a single scrolling form. No numbered steps; the saffron button label carries
 // the progress ("Add photos" -> "Publish"). A live feed-card preview sits in a side
 // column on wide web windows and behind a "Preview" toggle everywhere else.
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -156,41 +156,61 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
     setDeliveryMethods(['IN_PERSON_MEETUP', 'COURIER']);
   };
 
-  useEffect(() => {
-    if (!visible) return;
-    setAttempted(false);
-    setSubmitError('');
-    setPreviewOpen(false);
-    setPicker(null);
-    if (!editingProduct) {
-      resetForm();
-      return;
+  const openToken = visible ? (editingProduct?.id ?? '__new__') : null;
+  const [prevOpenToken, setPrevOpenToken] = useState<string | null>(null);
+  if (openToken !== prevOpenToken) {
+    setPrevOpenToken(openToken);
+    if (openToken) {
+      setAttempted(false);
+      setSubmitError('');
+      setPreviewOpen(false);
+      setPicker(null);
+      if (!editingProduct) {
+        setTitle('');
+        setDescription('');
+        setCategory('Electronics');
+        setSubcategory('General');
+        setPrice('');
+        setPricingType('FIXED');
+        setShowPhone(true);
+        setShowEmail(false);
+        setImages([]);
+        setProductType('PHYSICAL');
+        setCondition('LIKE_NEW');
+        setItemRegionId(null);
+        setItemDistrictId(null);
+        setItemCityId(null);
+        setIsWholeCountry(true);
+        setReachRegionIds([]);
+        setDeliveryPayer('BUYER_PAYS');
+        setDeliveryMethods(['IN_PERSON_MEETUP', 'COURIER']);
+      } else {
+        const p = editingProduct;
+        setTitle(p.title || '');
+        setDescription(p.description || '');
+        setCategory(p.category || 'Electronics');
+        setSubcategory(p.subcategory || 'General');
+        setPrice(p.price ? String(Math.round(p.price)) : '');
+        setPricingType((p.pricingType as PricingType) || 'FIXED');
+        setShowPhone(p.showPhone ?? true);
+        setShowEmail(p.showEmail ?? false);
+        setImages(Array.isArray(p.images) ? p.images : []);
+        setProductType((p.productType as ProductType) || 'PHYSICAL');
+        setCondition(p.condition && p.condition !== 'FOR_PARTS' ? p.condition : 'LIKE_NEW');
+        setItemRegionId(p.itemRegionId ?? null);
+        setItemDistrictId(p.itemDistrictId ?? null);
+        setItemCityId(p.itemCityId ?? null);
+        setIsWholeCountry(p.deliveryScope !== 'CUSTOM');
+        setReachRegionIds((p.deliveryReach ?? []).map((r) => r.regionId).filter(Boolean) as number[]);
+        setDeliveryPayer((p.deliveryPayer as DeliveryPayer) || 'BUYER_PAYS');
+        setDeliveryMethods(
+          p.deliveryMethods?.length
+            ? p.deliveryMethods.filter((m) => m !== 'ONLINE_DELIVERY')
+            : ['IN_PERSON_MEETUP']
+        );
+      }
     }
-    const p = editingProduct;
-    setTitle(p.title || '');
-    setDescription(p.description || '');
-    setCategory(p.category || 'Electronics');
-    setSubcategory(p.subcategory || 'General');
-    setPrice(p.price ? String(Math.round(p.price)) : '');
-    setPricingType((p.pricingType as PricingType) || 'FIXED');
-    setShowPhone(p.showPhone ?? true);
-    setShowEmail(p.showEmail ?? false);
-    setImages(Array.isArray(p.images) ? p.images : []);
-    setProductType((p.productType as ProductType) || 'PHYSICAL');
-    setCondition(p.condition && p.condition !== 'FOR_PARTS' ? p.condition : 'LIKE_NEW');
-    setItemRegionId(p.itemRegionId ?? null);
-    setItemDistrictId(p.itemDistrictId ?? null);
-    setItemCityId(p.itemCityId ?? null);
-    setIsWholeCountry(p.deliveryScope !== 'CUSTOM');
-    setReachRegionIds((p.deliveryReach ?? []).map((r) => r.regionId).filter(Boolean) as number[]);
-    setDeliveryPayer((p.deliveryPayer as DeliveryPayer) || 'BUYER_PAYS');
-    setDeliveryMethods(
-      p.deliveryMethods?.length
-        ? p.deliveryMethods.filter((m) => m !== 'ONLINE_DELIVERY')
-        : ['IN_PERSON_MEETUP']
-    );
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible, editingProduct]);
+  }
 
   // Effective location: the chosen ids, falling back to the first option at each level.
   const region = regions.find((r) => r.id === itemRegionId) ?? regions[0];

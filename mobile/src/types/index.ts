@@ -167,6 +167,17 @@ export interface LedgerEntry {
   isCredit: boolean;
 }
 
+export interface AppNotification {
+  id: string;
+  userId: string;
+  type: string;
+  title: string;
+  body: string;
+  linkId?: string | null;
+  isRead: boolean;
+  createdAt: string;
+}
+
 export interface Dispute {
   id: string;
   tradeSessionId: string;
@@ -188,10 +199,10 @@ export interface Dispute {
   resolvedBy?: string | null;
   resolvedAt?: string | null;
   createdAt: string;
-  evidence: Array<{
+  evidence: {
     id: string;
     fileUrl: string;
     fileType: string;
-  }>;
+  }[];
 }
 

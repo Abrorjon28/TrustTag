@@ -31,8 +31,8 @@ export function WalletScreen() {
   const { userTrades, fetchUserTrades } = useShopData();
   const { openAuth, openAdmin, openNotifications, openTrade } = useAppModals();
 
-  const [data, setData] = useState<WalletData | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [dataState, setDataState] = useState<{ userId: string; payload: WalletData } | null>(null);
+  const [failedUserId, setFailedUserId] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [canTopup, setCanTopup] = useState(false);
   const [withdrawOpen, setWithdrawOpen] = useState(false);
@@ -40,21 +40,25 @@ export function WalletScreen() {
   const [payAmount, setPayAmount] = useState<number | null>(null);
 
   const userId = currentUser?.id;
+  const data = userId && dataState?.userId === userId ? dataState.payload : null;
+  const loading = Boolean(userId && !data && failedUserId !== userId);
 
   const loadWallet = useCallback(async () => {
     if (!userId) return;
     try {
       const res = await api.getWallet(userId);
-      setData({
-        wallet: res.wallet,
-        buyerLockedTotal: Number(res.buyerLockedTotal) || 0,
-        sellerIncomingTotal: Number(res.sellerIncomingTotal) || 0,
-        transactions: Array.isArray(res.transactions) ? res.transactions : [],
+      setDataState({
+        userId,
+        payload: {
+          wallet: res.wallet,
+          buyerLockedTotal: Number(res.buyerLockedTotal) || 0,
+          sellerIncomingTotal: Number(res.sellerIncomingTotal) || 0,
+          transactions: Array.isArray(res.transactions) ? res.transactions : [],
+        },
       });
+      setFailedUserId((prev) => (prev === userId ? null : prev));
     } catch {
-      // Shown as the retry state below.
-    } finally {
-      setLoading(false);
+      setFailedUserId(userId);
     }
   }, [userId]);
 
@@ -64,15 +68,6 @@ export function WalletScreen() {
       .then((m) => setCanTopup(Boolean(m.sandboxTopup || m.payme || m.click)))
       .catch(() => setCanTopup(false));
   }, []);
-
-  useEffect(() => {
-    if (!userId) {
-      setData(null);
-      setLoading(false);
-    } else {
-      setLoading(true);
-    }
-  }, [userId]);
 
   useFocusEffect(
     useCallback(() => {
@@ -143,7 +138,7 @@ export function WalletScreen() {
         title={t.wlLoadError}
         actionLabel={t.wlRetry}
         onAction={() => {
-          setLoading(true);
+          setFailedUserId(null);
           loadWallet();
         }}
       />
