@@ -1,0 +1,11 @@
+- [User profile](user-profile.md) — solo dev finishing TrustTag with Claude as long-term collaborator
+- [TrustTag state](project-trusttag-overview.md) — WIP status, prod-DB danger, tsc results (2026-11-29)
+- [Roadmap](project-roadmap.md) — phased plan: security/money → bugs → features → UI → tests
+- [Phase 1 status](phase1-escrow-plan.md) — phase 1 DONE, merged to main befb930; leftovers, user to-dos
+- [Decisions](project-decisions.md) — CEO mandate: Claude decides, $0 budget, Play Store target; welcome balance; Payme+Click deferred to the very end
+- [Phase gates](feedback-phase-gates.md) — ask before starting a new roadmap phase
+- [Phase 2 plan](phase2-plan.md) — phase 2 DONE, merged to main 2597336; follow-ups
+- [Phase 3 plan](phase3-plan.md) — phase 3 DONE, merged to main bdc2370; phase 4 needs user OK
+- [Phase 4 plan](phase4-plan.md) — phase 4 DONE, merged to main 6de6498 (2026-12-03); follow-ups; phase 5 = redesign
+- [Phase 5 redesign](phase5-redesign-plan.md) — approved; plan in docs/phase5-plan.md (5.1–5.14 status table), 5.1–5.10 done (bdb80fb), next 5.11 (Notifications, map 6c553bc)
+- [Test on Vercel](feedback-test-on-vercel.md) — user tests web on Vercel only; push branch + ff main before asking to test
